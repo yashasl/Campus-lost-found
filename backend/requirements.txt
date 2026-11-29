@@ -1,0 +1,12 @@
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.32,<1.0
+sqlalchemy>=2.0.36,<3.0
+pydantic>=2.10,<3.0
+pydantic-settings>=2.6,<3.0
+python-multipart>=0.0.18,<1.0
+PyJWT>=2.10,<3.0
+firebase-admin>=6.5,<8.0
+Pillow>=11.0,<13.0
+email-validator>=2.2,<3.0
+pytest>=8.3,<9.0
+httpx>=0.28,<1.0
