@@ -5,9 +5,8 @@ from uuid import uuid4
 
 from PIL import Image
 
-from app.constants import UNUSABLE_PASSWORD
 from app.database import SessionLocal
-from app.models import Role, User
+from app.models import User
 
 TODAY = date.today()
 
@@ -18,14 +17,22 @@ def png_bytes() -> bytes:
     return buffer.getvalue()
 
 
+PASSWORD = "Secret123"
+
+
 def register(client, role: str = "student"):
     suffix = uuid4().hex[:10]
     email = f"{role}-{suffix}@test.edu"
     response = client.post(
-        "/api/auth/firebase",
-        json={"id_token": f"test|{email}|Test {role.title()} {suffix[:4]}"},
+        "/api/auth/register",
+        json={
+            "full_name": f"Test {role.title()} {suffix[:4]}",
+            "email": email,
+            "password": PASSWORD,
+            "role": role,
+        },
     )
-    assert response.status_code == 200, response.text
+    assert response.status_code == 201, response.text
     payload = response.json()
     return payload["user"], {"Authorization": f"Bearer {payload['access_token']}"}
 
@@ -69,12 +76,11 @@ def test_health_and_public_stats(client):
     assert set(stats.json()) >= {"total_lost_items", "recovered_items", "active_members"}
 
 
-def test_firebase_authentication(client, admin_headers):
-    # Password endpoints are gone.
-    assert client.post("/api/auth/login", json={"email": "x@test.edu", "password": "x"}).status_code == 404
-    assert client.post("/api/auth/register", json={}).status_code == 404
+def test_jwt_authentication(client, admin_headers):
+    # The Google/Firebase endpoint is gone.
+    assert client.post("/api/auth/firebase", json={"id_token": "x" * 20}).status_code == 404
 
-    # New Google user is created as a student.
+    # Signup creates a student account and returns a working JWT.
     user, headers = register(client, "student")
     assert user["role"] == "student"
     assert user["email"].startswith("student-")
@@ -83,60 +89,61 @@ def test_firebase_authentication(client, admin_headers):
     assert me.status_code == 200
     assert me.json()["id"] == user["id"]
 
-    # Returning user is matched by Firebase UID, not duplicated.
-    email = user["email"]
-    again = client.post(
-        "/api/auth/firebase",
-        json={"id_token": f"test|{email}|Updated Name"},
-    )
-    assert again.status_code == 200
-    assert again.json()["user"]["id"] == user["id"]
-
-    # Admin emails are promoted automatically.
-    admin_login = client.post(
-        "/api/auth/firebase",
-        json={"id_token": "test|admin@test.edu|Test Administrator"},
-    )
-    assert admin_login.status_code == 200
-    assert admin_login.json()["user"]["role"] == "admin"
-
-    # Unverified emails are rejected.
-    unverified = client.post(
-        "/api/auth/firebase",
-        json={"id_token": "unverified|unverified@test.edu|Unverified"},
-    )
-    assert unverified.status_code == 403
-
-    # Invalid tokens are rejected.
-    invalid = client.post("/api/auth/firebase", json={"id_token": "garbage-token-123"})
-    assert invalid.status_code == 401
-
-    # A legacy password account is linked and stripped of its password.
-    legacy_email = f"legacy-{uuid4().hex[:8]}@test.edu"
+    # Passwords are hashed, never stored in plain text.
     with SessionLocal() as db:
-        legacy = User(
-            full_name="Legacy User",
-            email=legacy_email,
-            hashed_password="$argon2id$legacy-placeholder",
-            role=Role.student,
-            is_active=True,
-        )
-        db.add(legacy)
-        db.commit()
-        db.refresh(legacy)
-        legacy_id = legacy.id
+        stored = db.get(User, user["id"])
+        assert stored.hashed_password != PASSWORD
+        assert stored.hashed_password.startswith("pbkdf2_sha256$")
 
-    linked = client.post(
-        "/api/auth/firebase",
-        json={"id_token": f"test|{legacy_email}|Legacy User"},
+    # Login works with the right password (email is case-insensitive).
+    login = client.post(
+        "/api/auth/login", json={"email": user["email"].upper(), "password": PASSWORD}
     )
-    assert linked.status_code == 200
-    assert linked.json()["user"]["id"] == legacy_id
+    assert login.status_code == 200
+    assert login.json()["user"]["id"] == user["id"]
 
-    with SessionLocal() as db:
-        linked_user = db.get(User, legacy_id)
-        assert linked_user.firebase_uid == f"uid-{legacy_email}"
-        assert linked_user.hashed_password == UNUSABLE_PASSWORD
+    # Wrong password and unknown email are rejected with the same message.
+    wrong = client.post("/api/auth/login", json={"email": user["email"], "password": "Nope12345"})
+    unknown = client.post("/api/auth/login", json={"email": "nobody@test.edu", "password": PASSWORD})
+    assert wrong.status_code == unknown.status_code == 401
+    assert wrong.json()["detail"] == unknown.json()["detail"]
+
+    # Duplicate emails are rejected.
+    duplicate = client.post(
+        "/api/auth/register",
+        json={"full_name": "Someone Else", "email": user["email"], "password": PASSWORD},
+    )
+    assert duplicate.status_code == 409
+
+    # Weak passwords are rejected.
+    weak = client.post(
+        "/api/auth/register",
+        json={"full_name": "Weak Pass", "email": "weak@test.edu", "password": "password"},
+    )
+    assert weak.status_code == 422
+
+    # Users cannot sign themselves up as administrators.
+    escalate = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Sneaky User",
+            "email": f"sneaky-{uuid4().hex[:6]}@test.edu",
+            "password": PASSWORD,
+            "role": "admin",
+        },
+    )
+    assert escalate.status_code == 422
+
+    # The configured admin account logs in with the admin role.
+    admin_me = client.get("/api/auth/me", headers=admin_headers)
+    assert admin_me.status_code == 200
+    assert admin_me.json()["role"] == "admin"
+
+    # Invalid or missing tokens are rejected.
+    assert client.get("/api/auth/me").status_code == 401
+    assert client.get(
+        "/api/auth/me", headers={"Authorization": "Bearer garbage-token"}
+    ).status_code == 401
 
     # Deactivated accounts cannot sign in.
     deactivated_user, _ = register(client, "student")
@@ -147,8 +154,7 @@ def test_firebase_authentication(client, admin_headers):
     )
     assert deactivate.status_code == 200
     blocked = client.post(
-        "/api/auth/firebase",
-        json={"id_token": f"test|{deactivated_user['email']}|Deactivated User"},
+        "/api/auth/login", json={"email": deactivated_user["email"], "password": PASSWORD}
     )
     assert blocked.status_code == 403
 
