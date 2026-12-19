@@ -13,37 +13,21 @@ from . import models  # noqa: F401 - ensures all models are registered
 from .config import settings
 from .database import Base, engine
 from .routers import admin, auth, claims, found_items, lost_items, notifications, users
-from .services.firebase import init_firebase
 
 logger = logging.getLogger("campus_lost_found")
-
-
-def ensure_schema() -> None:
-    """Apply tiny additive migrations for SQLite deployments."""
-    if not settings.database_url.startswith("sqlite"):
-        return
-    with engine.begin() as conn:
-        columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(users)")}
-        if "firebase_uid" not in columns:
-            conn.exec_driver_sql("ALTER TABLE users ADD COLUMN firebase_uid VARCHAR(255)")
-        conn.exec_driver_sql(
-            "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_firebase_uid ON users (firebase_uid)"
-        )
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
-    ensure_schema()
     Path(settings.upload_dir).mkdir(parents=True, exist_ok=True)
-    init_firebase()
     yield
 
 
 app = FastAPI(
     title=settings.app_name,
     description=(
-        "A full-stack campus lost & found platform with Google (Firebase) authentication, item "
+        "A full-stack campus lost & found platform with JWT email/password authentication, item "
         "reporting, search, potential matching, ownership claims, notifications and an admin dashboard."
     ),
     version="1.0.0",

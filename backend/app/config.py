@@ -30,12 +30,11 @@ class Settings(BaseSettings):
     require_college_email: bool = False
     college_email_domain: str = "campus.edu"
 
-    # Firebase Authentication (Google sign-in only)
-    firebase_project_id: str = ""
-    firebase_credentials: str = str(BASE_DIR / "firebase-service-account.json")
-
-    # Administrators are identified by email. Comma separated, case-insensitive.
-    admin_emails: str = ""
+    # Administrator login credentials. The account is created (or its password reset)
+    # on startup. Change these before deploying.
+    admin_email: str = "admin@campus.edu"
+    admin_password: str = "Admin@12345"
+    admin_name: str = "Campus Administrator"
 
     model_config = SettingsConfigDict(
         env_file=BASE_DIR / ".env",
@@ -50,10 +49,6 @@ class Settings(BaseSettings):
     @property
     def max_upload_size_bytes(self) -> int:
         return self.max_upload_size_mb * 1024 * 1024
-
-    @property
-    def admin_email_list(self) -> list[str]:
-        return [email.strip().lower() for email in self.admin_emails.split(",") if email.strip()]
 
 
 @lru_cache

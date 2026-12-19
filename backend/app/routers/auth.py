@@ -1,21 +1,15 @@
-"""Google-only authentication via Firebase ID tokens."""
-import logging
-
+"""Email + password authentication that issues JWT access tokens."""
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import func, select
 
 from ..config import settings
-from ..constants import UNUSABLE_PASSWORD
 from ..dependencies import CurrentUser, DbSession
 from ..models.enums import Role
 from ..models.user import User
-from ..schemas.user import FirebaseLogin, Token, UserOut
-from ..security import create_access_token
-from ..services.firebase import FirebaseNotConfiguredError, verify_firebase_token
+from ..schemas.user import LoginRequest, RegisterRequest, Token, UserOut
+from ..security import create_access_token, hash_password, verify_password
 from ..services.item_utils import is_valid_college_email, normalize_email
 from ..services.notification import notify
-
-logger = logging.getLogger("campus_lost_found.auth")
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -28,87 +22,31 @@ def _token_response(user: User) -> dict:
     }
 
 
-def _verified_claims(id_token: str) -> dict:
-    try:
-        claims = verify_firebase_token(id_token)
-    except FirebaseNotConfiguredError as exc:
-        logger.error("Firebase is not configured: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Google sign-in is not configured: {exc}",
-        )
-    except Exception as exc:
-        logger.warning("Firebase ID token verification failed: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="We could not verify your Google sign-in. Please try again.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    if not claims.get("email"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Your Google account did not provide an email address.",
-        )
-    if not claims.get("email_verified"):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Your Google account email is not verified.",
-        )
-    if not (claims.get("uid") or claims.get("sub")):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="We could not verify your Google sign-in. Please try again.",
-        )
-    return claims
-
-
-@router.post("/firebase", response_model=Token)
-def firebase_login(payload: FirebaseLogin, db: DbSession):
-    claims = _verified_claims(payload.id_token)
-    email = normalize_email(str(claims["email"]))
-    firebase_uid = str(claims.get("uid") or claims.get("sub"))
+@router.post("/register", response_model=Token, status_code=status.HTTP_201_CREATED)
+def register(payload: RegisterRequest, db: DbSession):
+    """Create a regular user account. Administrator accounts cannot be created here."""
+    email = normalize_email(str(payload.email))
 
     if settings.require_college_email and not is_valid_college_email(
         email, settings.college_email_domain
     ):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Please sign in with a college email ending in @{settings.college_email_domain}.",
+            detail=f"Please use a college email ending in @{settings.college_email_domain}.",
         )
 
-    display_name = " ".join(str(claims.get("name") or email.split("@")[0]).split())[:120]
-    is_admin_email = email in set(settings.admin_email_list)
-
-    user = db.scalar(select(User).where(User.firebase_uid == firebase_uid))
-    if user is None:
-        user = db.scalar(select(User).where(func.lower(User.email) == email))
-
-    if user is not None:
-        if not user.is_active:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="This account has been deactivated. Contact an administrator.",
-            )
-        if user.firebase_uid != firebase_uid:
-            user.firebase_uid = firebase_uid
-        if is_admin_email and user.role != Role.admin:
-            user.role = Role.admin
-        if not user.full_name and display_name:
-            user.full_name = display_name
-        if user.hashed_password != UNUSABLE_PASSWORD:
-            user.hashed_password = UNUSABLE_PASSWORD
-        db.commit()
-        db.refresh(user)
-        return _token_response(user)
+    if db.scalar(select(User).where(func.lower(User.email) == email)) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email already exists. Please sign in instead.",
+        )
 
     user = User(
-        full_name=display_name or "Campus Member",
+        full_name=" ".join(payload.full_name.split()),
         email=email,
-        hashed_password=UNUSABLE_PASSWORD,
-        firebase_uid=firebase_uid,
-        department=None,
-        role=Role.admin if is_admin_email else Role.student,
+        hashed_password=hash_password(payload.password),
+        department=(payload.department or "").strip() or None,
+        role=payload.role,
         is_active=True,
     )
     db.add(user)
@@ -121,6 +59,26 @@ def firebase_login(payload: FirebaseLogin, db: DbSession):
     )
     db.commit()
     db.refresh(user)
+    return _token_response(user)
+
+
+@router.post("/login", response_model=Token)
+def login(payload: LoginRequest, db: DbSession):
+    """Sign in with email and password (users and administrators)."""
+    email = normalize_email(str(payload.email))
+    user = db.scalar(select(User).where(func.lower(User.email) == email))
+
+    if user is None or not verify_password(payload.password, user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect email or password.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account has been deactivated. Contact an administrator.",
+        )
     return _token_response(user)
 
 

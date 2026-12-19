@@ -15,9 +15,6 @@ class User(Base):
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
-    firebase_uid: Mapped[str | None] = mapped_column(
-        String(255), unique=True, index=True, nullable=True
-    )
     department: Mapped[str | None] = mapped_column(String(120), nullable=True)
     role: Mapped[Role] = mapped_column(
         SAEnum(Role, native_enum=False, length=20, values_callable=lambda e: [x.value for x in e]),

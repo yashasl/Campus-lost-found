@@ -1,8 +1,10 @@
 """Seed the database with an administrator and optional demo data.
 
 Usage (from the backend directory):
-    python seed.py          # seed administrators only
-    python seed.py --demo   # administrators + demo users, reports, claims and matches
+    python seed.py          # seed the administrator account only
+    python seed.py --demo   # administrator + demo users, reports, claims and matches
+
+Demo users sign in with the password in DEMO_PASSWORD.
 """
 import argparse
 from datetime import date, timedelta
@@ -10,12 +12,14 @@ from datetime import date, timedelta
 from sqlalchemy import func, select
 
 from app.config import settings
-from app.constants import UNUSABLE_PASSWORD
 from app.database import Base, SessionLocal, engine
 from app.models import Claim, FoundItem, LostItem, Role, User
 from app.models.enums import ClaimStatus, ItemStatus
+from app.security import hash_password
 from app.services.matching import refresh_matches_for_item
 from app.services.notification import notify, notify_admins
+
+DEMO_PASSWORD = "Password123"
 
 DEMO_USERS = [
     {
@@ -46,7 +50,7 @@ def get_or_create_user(db, data: dict) -> User:
         user = User(
             full_name=data["full_name"],
             email=email,
-            hashed_password=UNUSABLE_PASSWORD,
+            hashed_password=hash_password(data.get("password", DEMO_PASSWORD)),
             department=data.get("department"),
             role=data.get("role", Role.student),
             is_active=True,
@@ -56,21 +60,17 @@ def get_or_create_user(db, data: dict) -> User:
     return user
 
 
-def seed_admins(db) -> list[User]:
-    admins: list[User] = []
-    for email in settings.admin_email_list:
-        admins.append(
-            get_or_create_user(
-                db,
-                {
-                    "full_name": "Campus Administrator",
-                    "email": email,
-                    "department": "Administration",
-                    "role": Role.admin,
-                },
-            )
-        )
-    return admins
+def seed_admin(db) -> User:
+    return get_or_create_user(
+        db,
+        {
+            "full_name": settings.admin_name,
+            "email": settings.admin_email,
+            "password": settings.admin_password,
+            "department": "Administration",
+            "role": Role.admin,
+        },
+    )
 
 
 def get_or_create_item(db, model, owner: User, data: dict):
@@ -301,20 +301,15 @@ def main() -> None:
 
     Base.metadata.create_all(bind=engine)
     with SessionLocal() as db:
-        admins = seed_admins(db)
+        admin = seed_admin(db)
         db.commit()
+        print("Database ready.")
+        print(f"  Administrator login: {admin.email} (password from ADMIN_PASSWORD)")
         if args.demo:
             seed_demo(db)
             print("Demo data ready.")
-            print("  Sign in with Google to access the app.")
-            print("  Demo report owners: student@campus.edu, faculty@campus.edu, diego@campus.edu")
-        else:
-            print("Database ready. Sign in with Google to access the app.")
-
-    if admins:
-        print("  Administrator emails:", ", ".join(user.email for user in admins))
-    else:
-        print("  No administrators configured. Set ADMIN_EMAILS in backend/.env.")
+            print("  Demo users: student@campus.edu, faculty@campus.edu, diego@campus.edu")
+            print(f"  Demo password: {DEMO_PASSWORD}")
 
 
 if __name__ == "__main__":

@@ -15,7 +15,3 @@ class ItemCategory(str, Enum):
 
 
 CATEGORY_VALUES: list[str] = [category.value for category in ItemCategory]
-
-# Stored in the legacy password column for accounts that sign in with Google.
-# It can never match a valid password hash, so password verification always fails.
-UNUSABLE_PASSWORD = "!"
