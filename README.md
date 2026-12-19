@@ -31,10 +31,10 @@ The application is built with **React + Vite + Tailwind CSS** on the frontend an
 
 ### Authentication and roles
 
-- Google Sign-In via Firebase Authentication (no passwords are stored or accepted).
-- Backend verifies Firebase ID tokens with the Firebase Admin SDK, then issues the app's own JWT.
-- Three roles: `student`, `faculty`, `administrator`; new Google accounts default to `student`.
-- Emails listed in `ADMIN_EMAILS` are automatically promoted to `administrator` on sign-in.
+- Simple JWT authentication with email and password (passwords hashed with PBKDF2-SHA256).
+- Users create their own account on the **Sign up** page as `student` or `faculty`.
+- A single administrator account is created from `ADMIN_EMAIL` / `ADMIN_PASSWORD` on startup; nobody can sign up as an administrator.
+- Three roles: `student`, `faculty`, `administrator`.
 - Protected frontend routes and role-based backend authorization.
 - Current-user endpoint used to restore sessions on page reload.
 - Optional configurable college-email restriction.
@@ -97,7 +97,7 @@ The application is built with **React + Vite + Tailwind CSS** on the frontend an
 | Layer | Technology |
 | --- | --- |
 | Frontend | React 18, Vite 6, JavaScript, Tailwind CSS, React Router DOM, Axios, Lucide React |
-| Backend | Python 3.10+, FastAPI, SQLAlchemy 2, Pydantic 2, PyJWT, Firebase Admin SDK, Uvicorn |
+| Backend | Python 3.10+, FastAPI, SQLAlchemy 2, Pydantic 2, PyJWT, Uvicorn |
 | Database | SQLite (`campus_lost_found.db`) |
 | Images | Pillow, local storage under `backend/uploads` |
 | Tests | pytest, FastAPI TestClient |
@@ -119,10 +119,10 @@ campus-lost-found/
 │   │   ├── models/                 # SQLAlchemy models and enums
 │   │   ├── schemas/                # Pydantic request/response schemas
 │   │   ├── routers/                # Auth, users, items, claims, notifications, admin
-│   │   └── services/               # Firebase auth, images, matching, notifications, serializers, validation
+│   │   └── services/               # Admin account bootstrap, images, matching, notifications, serializers, validation
 │   ├── tests/                      # End-to-end API tests
 │   ├── uploads/                    # Local uploaded images
-│   ├── seed.py                     # Seed admins from ADMIN_EMAILS and optional demo data
+│   ├── seed.py                     # Seed the admin account and optional demo data
 │   ├── requirements.txt
 │   ├── .env.example
 │   └── campus_lost_found.db        # Created on first run / seed
@@ -158,9 +158,8 @@ campus-lost-found/
 - **Windows PowerShell** (commands below use PowerShell syntax)
 - **Python 3.10+** — check with `py -0p`
 - **Node.js 20+** and npm — check with `node --version` and `npm --version`
-- **Firebase project** with Google sign-in enabled, plus a service-account key for the backend
 
-> The commands below use `py -3.10` to create the virtual environment. Python 3.11 or 3.12 is also fine; Firebase Admin has deprecated Python 3.10 support, so 3.11+ is recommended for new setups.
+> The commands below use `py -3.10` to create the virtual environment. Python 3.11 or 3.12 is also fine.
 
 ---
 
@@ -190,13 +189,15 @@ Edit `backend/.env` and set a long random `SECRET_KEY`. Generate one with:
 python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-### Configure Firebase
+### Configure the administrator login
 
-1. In the [Firebase Console](https://console.firebase.google.com/), create (or open) a project and enable **Authentication → Sign-in method → Google**.
-2. Add a **Web app** to the project and copy the config values into `frontend/.env` (see [Frontend setup](#frontend-setup)).
-3. Go to **Project settings → Service accounts → Generate new private key** and save the JSON file as `backend/firebase-service-account.json`. This file is a **secret credential** — it is git-ignored and must never be committed, shared or exposed to the frontend. It must contain `"type": "service_account"`; the web app config snippet is **not** a service account key.
-4. Set `FIREBASE_PROJECT_ID` and, if needed, `FIREBASE_CREDENTIALS` in `backend/.env`. `FIREBASE_CREDENTIALS` defaults to `./firebase-service-account.json`.
-5. List administrator Google accounts in `ADMIN_EMAILS` (comma-separated, case-insensitive), for example `ADMIN_EMAILS=you@campus.edu,registrar@campus.edu`. Only add trusted accounts and enable 2FA on them.
+Set the admin credentials in `backend/.env` (change the defaults before deploying):
+
+```text
+ADMIN_EMAIL=admin@campus.edu
+ADMIN_PASSWORD=Admin@12345
+ADMIN_NAME=Campus Administrator
+```
 
 Create the database and demo data:
 
@@ -232,15 +233,11 @@ Or skip activation and call the interpreter directly:
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
 ```
 
-### Administrator accounts
+### Administrator account
 
-There is no bootstrap password. Administrators are identified by `ADMIN_EMAILS` in `backend/.env` (comma-separated, case-insensitive). When one of those emails signs in with Google for the first time, the backend creates the account with the `administrator` role. Existing accounts whose email is added to `ADMIN_EMAILS` are promoted on their next sign-in (promotion only, never demotion).
+The administrator signs in on the normal **Sign in** page using `ADMIN_EMAIL` and `ADMIN_PASSWORD` from `backend/.env`. The account is created automatically when the backend starts (and by `python seed.py`). If you change `ADMIN_PASSWORD`, the stored password is updated on the next startup.
 
-```text
-ADMIN_EMAILS=admin@campus.edu,registrar@campus.edu
-```
-
-`python seed.py` pre-creates accounts for the emails in `ADMIN_EMAILS` so the admin dashboard has data even before the first Google sign-in.
+The public **Sign up** page only creates `student` or `faculty` accounts. Administrators can still manage roles from the admin dashboard.
 
 ---
 
@@ -258,19 +255,13 @@ npm run dev
 
 Open <http://localhost:5173>.
 
-The frontend reads `VITE_API_URL` and the Firebase Web SDK config from `frontend/.env`:
+The frontend only needs `VITE_API_URL` in `frontend/.env`:
 
 ```text
 VITE_API_URL=http://127.0.0.1:8000/api
-VITE_FIREBASE_API_KEY=...
-VITE_FIREBASE_AUTH_DOMAIN=your-project-id.firebaseapp.com
-VITE_FIREBASE_PROJECT_ID=your-project-id
-VITE_FIREBASE_STORAGE_BUCKET=your-project-id.appspot.com
-VITE_FIREBASE_MESSAGING_SENDER_ID=...
-VITE_FIREBASE_APP_ID=...
 ```
 
-Get these values from **Firebase Console → Project settings → General → Your apps → Web app**. Restart Vite after changing them. If they are missing, the login page shows a configuration notice instead of the Google button.
+Restart Vite after changing it.
 
 ### Production build
 
@@ -285,16 +276,14 @@ The build output is written to `frontend/dist`.
 
 ## Demo accounts
 
-`python seed.py --demo` seeds one administrator from `ADMIN_EMAILS` plus the following demo accounts and realistic sample reports, claims and matches. Passwords are not used — sign in with the matching Google account.
+`python seed.py --demo` seeds the administrator plus the following demo accounts and realistic sample reports, claims and matches.
 
-| Role | Email |
-| --- | --- |
-| Administrator | First email in `ADMIN_EMAILS` (defaults to `admin@campus.edu`) |
-| Student | `student@campus.edu` |
-| Faculty | `faculty@campus.edu` |
-| Student | `diego@campus.edu` |
-
-> Demo accounts only become usable after you sign in with Google using the same email address. To try the admin flow, add your own Google email to `ADMIN_EMAILS` and sign in with it.
+| Role | Email | Password |
+| --- | --- | --- |
+| Administrator | `admin@campus.edu` (`ADMIN_EMAIL`) | `Admin@12345` (`ADMIN_PASSWORD`) |
+| Student | `student@campus.edu` | `Password123` |
+| Faculty | `faculty@campus.edu` | `Password123` |
+| Student | `diego@campus.edu` | `Password123` |
 
 The demo seed includes:
 
@@ -304,7 +293,7 @@ The demo seed includes:
 - Potential matches generated by the matching service.
 - Welcome and claim notifications.
 
-To seed only the administrator accounts from `ADMIN_EMAILS` without demo data:
+To create only the administrator account (from `ADMIN_EMAIL` / `ADMIN_PASSWORD`) without demo data:
 
 ```powershell
 python seed.py
@@ -336,23 +325,17 @@ python seed.py --demo
 | `MAX_UPLOAD_SIZE_MB` | `5` | Maximum image size |
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated allowed origins |
 | `MODERATION_ENABLED` | `true` | New reports/edits require admin approval |
-| `REQUIRE_COLLEGE_EMAIL` | `false` | Restrict Google sign-in to the college domain |
+| `REQUIRE_COLLEGE_EMAIL` | `false` | Restrict signup to the college email domain |
 | `COLLEGE_EMAIL_DOMAIN` | `campus.edu` | Allowed email domain when enabled |
-| `FIREBASE_PROJECT_ID` | — | Firebase project ID |
-| `FIREBASE_CREDENTIALS` | `./firebase-service-account.json` | Path to the Firebase service-account JSON |
-| `ADMIN_EMAILS` | — | Comma-separated emails auto-promoted to `administrator` |
+| `ADMIN_EMAIL` | `admin@campus.edu` | Administrator login email |
+| `ADMIN_PASSWORD` | `Admin@12345` | Administrator login password (change it!) |
+| `ADMIN_NAME` | `Campus Administrator` | Administrator display name |
 
 ### Frontend (`frontend/.env`)
 
 | Variable | Default | Description |
 | --- | --- | --- |
 | `VITE_API_URL` | `http://127.0.0.1:8000/api` | FastAPI API base URL |
-| `VITE_FIREBASE_API_KEY` | — | Firebase Web API key |
-| `VITE_FIREBASE_AUTH_DOMAIN` | — | Firebase Auth domain |
-| `VITE_FIREBASE_PROJECT_ID` | — | Firebase project ID |
-| `VITE_FIREBASE_STORAGE_BUCKET` | — | Firebase storage bucket |
-| `VITE_FIREBASE_MESSAGING_SENDER_ID` | — | Firebase messaging sender ID |
-| `VITE_FIREBASE_APP_ID` | — | Firebase Web app ID |
 
 > Only variables prefixed with `VITE_` are exposed to the browser. Never put the backend `SECRET_KEY` or the service-account JSON in the frontend.
 
@@ -418,7 +401,8 @@ Base path: `/api`
 
 | Method | Endpoint | Access | Description |
 | --- | --- | --- | --- |
-| `POST` | `/auth/firebase` | Public | Exchange a Firebase ID token for an app JWT |
+| `POST` | `/auth/register` | Public | Create a student/faculty account and return a JWT |
+| `POST` | `/auth/login` | Public | Sign in with email and password and return a JWT |
 | `GET` | `/auth/me` | Authenticated | Current user profile |
 
 ### Users and public data
@@ -491,11 +475,11 @@ Base path: `/api`
 
 ### Example requests
 
-Sign in with Google in the running frontend, then copy the `id_token` from the `POST /api/auth/firebase` request in the browser network tab and exchange it for an app JWT:
+Sign in and keep the JWT for later requests:
 
 ```powershell
-$body = @{ id_token = "<firebase-id-token>" } | ConvertTo-Json
-$login = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/auth/firebase `
+$body = @{ email = "student@campus.edu"; password = "Password123" } | ConvertTo-Json
+$login = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/auth/login `
   -ContentType "application/json" -Body $body
 $headers = @{ Authorization = "Bearer $($login.access_token)" }
 ```
@@ -541,7 +525,7 @@ SQLite database file: `backend/campus_lost_found.db`
 
 | Table | Purpose | Key fields |
 | --- | --- | --- |
-| `users` | Accounts and roles | `email` unique, `firebase_uid` unique, `hashed_password` (unusable sentinel), `role`, `is_active` |
+| `users` | Accounts and roles | `email` unique, `hashed_password` (PBKDF2-SHA256), `role`, `is_active` |
 | `lost_items` | Lost reports | `user_id`, `category`, `lost_location`, `lost_date`, `status`, private `identifying_details` |
 | `found_items` | Found reports | `user_id`, `category`, `found_location`, `found_date`, `status`, private `identifying_details` |
 | `claims` | Ownership claims | `found_item_id`, `claimant_id`, private `proof_description`, `status`, `reviewed_by` |
@@ -561,10 +545,9 @@ The Mermaid source, relationship table, enum values and constraints are document
 
 ## Security notes
 
-- **Authentication:** Google Sign-In only. The frontend obtains a Firebase ID token; the backend verifies its signature, issuer, audience and expiry with the Firebase Admin SDK.
-- **No passwords:** the app never receives, hashes or stores passwords. The legacy `hashed_password` column holds an unusable sentinel (`!`) for existing rows.
-- **App JWT:** issued by the backend after Firebase verification, signed with `SECRET_KEY`, and validated on every protected request.
-- **Admin allow-list:** only emails in `ADMIN_EMAILS` can be promoted to `administrator`; promotion happens at sign-in and is never driven by client input.
+- **Authentication:** email and password. Passwords are hashed with salted PBKDF2-SHA256 (390,000 iterations) and never stored in plain text. Login errors do not reveal whether an email exists.
+- **JWT:** issued on signup/login, signed with `SECRET_KEY` (HS256), expires after `ACCESS_TOKEN_EXPIRE_MINUTES`, and validated on every protected request.
+- **Admin account:** created only from `ADMIN_EMAIL` / `ADMIN_PASSWORD`; the signup endpoint rejects the `admin` role.
 - **Role checks:** enforced in backend dependencies, not just in the UI.
 - **Private data:** `identifying_details` and `proof_description` are only serialized for owners, claimants and administrators as appropriate.
 - **Record ownership:** edit/delete endpoints verify the current user owns the record (administrators may also manage records).
@@ -580,21 +563,16 @@ The Mermaid source, relationship table, enum values and constraints are document
 
 - [ ] Replace `SECRET_KEY` with a long random value and never commit `backend/.env`.
 - [ ] Set `ENVIRONMENT=production` and restrict `CORS_ORIGINS` to the real frontend origin.
-- [ ] Keep `backend/firebase-service-account.json` out of git and restrict its file permissions.
-- [ ] In **Firebase Console → Authentication → Settings → Authorized domains**, keep only `localhost`, `127.0.0.1` and the production domain.
-- [ ] In **Authentication → Sign-in method**, keep Google only and disable Email/Password, anonymous and other unused providers.
-- [ ] In **Google Cloud Console → APIs & Services → Credentials**, restrict the web API key to Firebase APIs and your HTTP referrers.
-- [ ] Enable 2FA on every Google account listed in `ADMIN_EMAILS`.
-- [ ] Keep `ADMIN_EMAILS` minimal and review it periodically.
+- [ ] Change `ADMIN_PASSWORD` from the default to a strong, unique password.
 - [ ] Optionally set `REQUIRE_COLLEGE_EMAIL=true` and `COLLEGE_EMAIL_DOMAIN` to limit sign-in to campus accounts.
-- [ ] Enable **Firebase App Check** before public deployment.
+- [ ] Add rate limiting to `/api/auth/login` and `/api/auth/register` (for example at the reverse proxy).
 - [ ] Serve the app over HTTPS behind a reverse proxy.
 - [ ] Use PostgreSQL and object storage for production deployments.
-- [ ] Rotate the service-account key or `SECRET_KEY` immediately if either leaks.
+- [ ] Rotate `SECRET_KEY` immediately if it leaks (this signs out every user).
 - [ ] Run `pip-audit` and `npm audit` and keep dependencies patched.
 - [ ] Back up the database and uploads regularly.
 
-The web Firebase config (`VITE_FIREBASE_*`) is public by design and safe to ship in the frontend. Treat the service-account JSON and `SECRET_KEY` as passwords.
+Treat `SECRET_KEY` and `ADMIN_PASSWORD` as secrets.
 
 ---
 
@@ -618,7 +596,7 @@ Expected result:
 Coverage includes:
 
 - Health check and public statistics.
-- Firebase token exchange, admin promotion by email and unverified-email rejection.
+- Signup, login, password hashing, duplicate/weak-password rejection, admin self-signup prevention and deactivated accounts.
 - Moderation visibility and approval.
 - Private identifying details not exposed to other users.
 - Image upload acceptance and invalid-image rejection.
@@ -663,10 +641,10 @@ The run completed with no browser console errors or uncaught page errors.
 
 1. Start the backend and frontend.
 2. Open <http://localhost:5173> and confirm the landing metrics load.
-3. Sign in with Google as `student@campus.edu` (or any student email).
+3. Create an account on the **Sign up** page (or sign in as `student@campus.edu` / `Password123`).
 4. Report a lost item and confirm it appears as **Pending review** in **My reports**.
 5. Open a found item and submit an ownership claim.
-6. Sign out and sign in with a Google account listed in `ADMIN_EMAILS` (default `admin@campus.edu`).
+6. Sign out and sign in as the administrator (`ADMIN_EMAIL` / `ADMIN_PASSWORD`, default `admin@campus.edu` / `Admin@12345`).
 7. Open **Items & reports**, approve the pending report and verify it appears in the public feed.
 8. Open **Ownership claims**, expand the proof, approve the claim and verify the found item becomes **Claim in progress**.
 9. Mark the found item as **Recovered**.
@@ -685,18 +663,13 @@ The run completed with no browser console errors or uncaught page errors.
 - Restart the Vite dev server after changing `.env`.
 - Check that CORS includes `http://localhost:5173`.
 
-### Firebase or Google sign-in errors
+### Sign-in errors
 
-- Confirm **Authentication → Sign-in method → Google** is enabled in the Firebase Console.
-- Confirm `frontend/.env` has all `VITE_FIREBASE_*` values and restart the Vite dev server.
-- Confirm `backend/firebase-service-account.json` exists and matches the same Firebase project as `FIREBASE_PROJECT_ID`.
-- Add `localhost` and `127.0.0.1` to **Authentication → Settings → Authorized domains**.
-- If the backend returns `503` with `Firebase service account file not found`, download the key from **Firebase Console → Project settings → Service accounts → Generate new private key** and save it as `backend/firebase-service-account.json`.
-- If the backend says the credentials file is not valid JSON or not a service account key, you saved the **web app config** instead of the private key. Download the service account JSON (it starts with `{"type": "service_account"}`) and replace the file.
-- If the backend says the credentials belong to a different project, make the key's `project_id` match `FIREBASE_PROJECT_ID`.
-- If the backend returns `401`, check the backend console for the exact verification error. A common cause is a stale browser bundle from an older Firebase project — hard-reload and clear the service worker/site data for `localhost:5173`.
-- If a valid Google account gets a `403`, verify the email is verified and, when `REQUIRE_COLLEGE_EMAIL=true`, matches `COLLEGE_EMAIL_DOMAIN`.
-- If the account should be an administrator, add the exact email to `ADMIN_EMAILS` and sign in again.
+- `401 Incorrect email or password`: check the credentials. For the admin, use `ADMIN_EMAIL` / `ADMIN_PASSWORD` from `backend/.env` and restart the backend after changing them.
+- `403 This account has been deactivated`: an administrator must re-activate the account.
+- `409 An account with this email already exists`: sign in instead of signing up.
+- If you are signed out unexpectedly, the JWT expired or `SECRET_KEY` changed. Sign in again.
+- If you upgraded from the old Google sign-in version, accounts created by Google have no password. Delete `backend/campus_lost_found.db` and run `python seed.py --demo` again for a fresh local database.
 
 ### Database or upload errors
 
@@ -746,7 +719,7 @@ Use `py -3.10` (or 3.11+) when creating the virtual environment.
 - SQLite is ideal for a college project and local demo, but a production deployment with concurrent writes should use PostgreSQL.
 - Matching is deterministic and rule-based. It can be upgraded to embeddings or an ML model behind the existing service interface.
 - Notifications are in-app only. Email/SMS delivery is not included.
-- Authentication depends on Google/Firebase; there is no password or local email/password fallback. Google accounts are verified by Firebase, and the backend rejects unverified tokens.
+- Authentication is a simple email/password + JWT flow. There is no email verification, password reset or refresh token.
 - Tokens are stored in `localStorage` for simplicity. A production deployment should consider secure HttpOnly cookies and refresh-token rotation.
 - Admin item listing combines lost and found results in application memory before pagination; a production-scale system would use a unified table or SQL union.
 - No real-time WebSocket updates; notification counts refresh on navigation, actions and a periodic poll.

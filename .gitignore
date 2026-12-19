@@ -22,7 +22,7 @@ backend/uploads/*
 .env.*
 !.env.example
 
-# Firebase Admin service account credentials (never commit)
+# Legacy Firebase service account credentials (no longer used, never commit)
 backend/firebase-service-account.json
 backend/*service-account*.json
 backend/*-firebase-adminsdk-*.json

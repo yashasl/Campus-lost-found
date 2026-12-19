@@ -45,7 +45,6 @@ classDiagram
         +int id
         +str full_name
         +str email
-        +str firebase_uid
         -str hashed_password
         +str department
         +Role role
@@ -130,7 +129,7 @@ classDiagram
     Claim ..> ClaimStatus
     ItemMatch ..> MatchStatus
 
-    note for User "email and firebase_uid are unique\nhashed_password stores an unusable sentinel"
+    note for User "email is unique\nhashed_password is salted PBKDF2-SHA256"
     note for Claim "unique (found_item_id, claimant_id)\nreviewer FK: ON DELETE SET NULL"
     note for ItemMatch "unique (lost_item_id, found_item_id)\nsimilarity score is 0.0 to 1.0"
 ```
@@ -151,7 +150,7 @@ classDiagram
 ## Constraints and business rules
 
 - `users.email` is unique and indexed.
-- `users.firebase_uid` is unique and indexed; it links a Google/Firebase identity to the local account.
+- `users.hashed_password` stores a salted PBKDF2-SHA256 hash; plain-text passwords are never stored.
 - `claims` has a unique constraint on `(found_item_id, claimant_id)` — one claim per user per found item.
 - `item_matches` has a unique constraint on `(lost_item_id, found_item_id)` — no duplicate pairs.
 - Deleting a user cascades to their reports, claims and notifications.
