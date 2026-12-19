@@ -37,12 +37,27 @@ export function AuthProvider({ children }) {
     return () => window.removeEventListener("auth:logout", handleLogout);
   }, []);
 
-  const googleLogin = useCallback(async (idToken) => {
-    const { data } = await authApi.firebase(idToken);
+  const startSession = useCallback((data) => {
     localStorage.setItem(TOKEN_KEY, data.access_token);
     setUser(data.user);
     return data.user;
   }, []);
+
+  const login = useCallback(
+    async (email, password) => {
+      const { data } = await authApi.login(email, password);
+      return startSession(data);
+    },
+    [startSession]
+  );
+
+  const register = useCallback(
+    async (payload) => {
+      const { data } = await authApi.register(payload);
+      return startSession(data);
+    },
+    [startSession]
+  );
 
   const logout = useCallback(() => {
     localStorage.removeItem(TOKEN_KEY);
@@ -56,8 +71,8 @@ export function AuthProvider({ children }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, loading, googleLogin, logout, refreshUser }),
-    [user, loading, googleLogin, logout, refreshUser]
+    () => ({ user, loading, login, register, logout, refreshUser }),
+    [user, loading, login, register, logout, refreshUser]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -124,7 +124,7 @@ export default function Landing() {
             ) : (
               <>
                 <Link to="/login" className="btn btn-ghost">Sign in</Link>
-                <Link to="/login" className="btn btn-primary">
+                <Link to="/signup" className="btn btn-primary">
                   Get started
                   <ArrowRight className="h-4 w-4" />
                 </Link>
@@ -153,7 +153,7 @@ export default function Landing() {
               ) : (
                 <>
                   <Link to="/login" className="btn btn-secondary flex-1">Sign in</Link>
-                  <Link to="/login" className="btn btn-primary flex-1">Get started</Link>
+                  <Link to="/signup" className="btn btn-primary flex-1">Get started</Link>
                 </>
               )}
             </div>

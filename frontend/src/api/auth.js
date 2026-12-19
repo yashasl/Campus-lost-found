@@ -1,6 +1,7 @@
 import api from "./client";
 
 export const authApi = {
-  firebase: (idToken) => api.post("/auth/firebase", { id_token: idToken }),
+  login: (email, password) => api.post("/auth/login", { email, password }),
+  register: (payload) => api.post("/auth/register", payload),
   me: () => api.get("/auth/me"),
 };

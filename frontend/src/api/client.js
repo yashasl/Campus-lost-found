@@ -24,7 +24,7 @@ api.interceptors.response.use(
   (error) => {
     const status = error.response?.status;
     const url = error.config?.url || "";
-    const isAuthAttempt = url.includes("/auth/firebase");
+    const isAuthAttempt = url.includes("/auth/login") || url.includes("/auth/register");
     if (status === 401 && !isAuthAttempt) {
       localStorage.removeItem(TOKEN_KEY);
       window.dispatchEvent(new Event("auth:logout"));
