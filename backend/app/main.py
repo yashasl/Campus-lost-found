@@ -11,8 +11,9 @@ from fastapi.staticfiles import StaticFiles
 
 from . import models  # noqa: F401 - ensures all models are registered
 from .config import settings
-from .database import Base, engine
+from .database import Base, SessionLocal, engine
 from .routers import admin, auth, claims, found_items, lost_items, notifications, users
+from .services.admin_account import ensure_admin_account
 
 logger = logging.getLogger("campus_lost_found")
 
@@ -20,6 +21,8 @@ logger = logging.getLogger("campus_lost_found")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    with SessionLocal() as db:
+        ensure_admin_account(db)
     Path(settings.upload_dir).mkdir(parents=True, exist_ok=True)
     yield
 

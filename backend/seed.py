@@ -11,11 +11,11 @@ from datetime import date, timedelta
 
 from sqlalchemy import func, select
 
-from app.config import settings
 from app.database import Base, SessionLocal, engine
 from app.models import Claim, FoundItem, LostItem, Role, User
 from app.models.enums import ClaimStatus, ItemStatus
 from app.security import hash_password
+from app.services.admin_account import ensure_admin_account
 from app.services.matching import refresh_matches_for_item
 from app.services.notification import notify, notify_admins
 
@@ -60,17 +60,6 @@ def get_or_create_user(db, data: dict) -> User:
     return user
 
 
-def seed_admin(db) -> User:
-    return get_or_create_user(
-        db,
-        {
-            "full_name": settings.admin_name,
-            "email": settings.admin_email,
-            "password": settings.admin_password,
-            "department": "Administration",
-            "role": Role.admin,
-        },
-    )
 
 
 def get_or_create_item(db, model, owner: User, data: dict):
@@ -301,10 +290,10 @@ def main() -> None:
 
     Base.metadata.create_all(bind=engine)
     with SessionLocal() as db:
-        admin = seed_admin(db)
-        db.commit()
+        admin = ensure_admin_account(db)
         print("Database ready.")
-        print(f"  Administrator login: {admin.email} (password from ADMIN_PASSWORD)")
+        if admin:
+            print(f"  Administrator login: {admin.email} (password from ADMIN_PASSWORD)")
         if args.demo:
             seed_demo(db)
             print("Demo data ready.")
